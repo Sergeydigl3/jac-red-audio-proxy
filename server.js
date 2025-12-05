@@ -1,4 +1,3 @@
-// server.js
 const express = require('express');
 const axios = require('axios');
 const app = express();
@@ -28,6 +27,19 @@ const html = `<!DOCTYPE html>
         <input id="codec" type="text" placeholder="ac3, eac3" 
           class="w-full px-4 py-2 bg-slate-700 text-white rounded border border-slate-600">
       </div>
+      <div class="grid grid-cols-2 gap-4">
+        <div>
+          <label class="block text-white/90 mb-2">Мин. каналов</label>
+          <input id="minChannels" type="number" placeholder="2" 
+            class="w-full px-4 py-2 bg-slate-700 text-white rounded border border-slate-600">
+        </div>
+        <div>
+          <label class="block text-white/90 mb-2">Макс. каналов</label>
+          <input id="maxChannels" type="number" placeholder="8" 
+            class="w-full px-4 py-2 bg-slate-700 text-white rounded border border-slate-600">
+        </div>
+      </div>
+      <p class="text-white/50 text-xs -mt-2">Например: 2 (стерео), 6 (5.1), 8 (7.1)</p>
       <div>
         <label class="block text-white/90 mb-2">Озвучка (через запятую)</label>
         <input id="voiceName" type="text" placeholder="dub, Дубляж, Пифагор" 
@@ -53,6 +65,8 @@ const html = `<!DOCTYPE html>
       const data = await res.json();
       document.getElementById('language').value = data.language || '';
       document.getElementById('codec').value = data.codec || '';
+      document.getElementById('minChannels').value = data.minChannels || '';
+      document.getElementById('maxChannels').value = data.maxChannels || '';
       document.getElementById('voiceName').value = data.voiceName || '';
       document.getElementById('excludeName').value = data.excludeName || '';
     }
@@ -63,6 +77,8 @@ const html = `<!DOCTYPE html>
         body: JSON.stringify({
           language: document.getElementById('language').value,
           codec: document.getElementById('codec').value,
+          minChannels: document.getElementById('minChannels').value,
+          maxChannels: document.getElementById('maxChannels').value,
           voiceName: document.getElementById('voiceName').value,
           excludeName: document.getElementById('excludeName').value
         })
@@ -77,7 +93,7 @@ const html = `<!DOCTYPE html>
 
 app.get('/', (req, res) => res.send(html));
 
-let filters = { language: '', codec: '', voiceName: '', excludeName: '' };
+let filters = { language: '', codec: '', voiceName: '', excludeName: '', minChannels: '', maxChannels: '' };
 
 const parseAudioInfo = (ffprobe) => {
   if (!ffprobe || !Array.isArray(ffprobe)) return [];
@@ -86,7 +102,8 @@ const parseAudioInfo = (ffprobe) => {
     .map(s => ({
       codec: s.codec_name,
       language: s.tags?.language || s.tags?.title || 'unknown',
-      title: s.tags?.title || ''
+      title: s.tags?.title || '',
+      channels: s.channels || 0
     }));
 };
 
@@ -110,7 +127,7 @@ const matchesFilters = (item) => {
   const audioInfo = parseAudioInfo(item.ffprobe);
   
   // Если нет фильтров - пропускаем все
-  if (!filters.language && !filters.codec && !filters.voiceName && !filters.excludeName) return true;
+  if (!filters.language && !filters.codec && !filters.voiceName && !filters.excludeName && !filters.minChannels && !filters.maxChannels) return true;
   
   // Начинаем со всех аудио-дорожек
   let candidateTracks = audioInfo;
@@ -129,7 +146,18 @@ const matchesFilters = (item) => {
     );
   }
   
-  // Шаг 3: Фильтр по включению имени озвучки (если указано)
+  // Шаг 3: Фильтр по количеству каналов (если указан)
+  if (filters.minChannels || filters.maxChannels) {
+    const minCh = filters.minChannels ? parseInt(filters.minChannels) : 0;
+    const maxCh = filters.maxChannels ? parseInt(filters.maxChannels) : Infinity;
+    
+    candidateTracks = candidateTracks.filter(audio => {
+      const channels = audio.channels || 0;
+      return channels >= minCh && channels <= maxCh;
+    });
+  }
+  
+  // Шаг 4: Фильтр по включению имени озвучки (если указано)
   if (filters.voiceName) {
     const voiceNames = filters.voiceName.split(',').map(v => v.trim().toLowerCase()).filter(v => v);
     candidateTracks = candidateTracks.filter(audio => {
@@ -140,7 +168,7 @@ const matchesFilters = (item) => {
     });
   }
   
-  // Шаг 4: Фильтр по исключению имени озвучки (если указано)
+  // Шаг 5: Фильтр по исключению имени озвучки (если указано)
   if (filters.excludeName) {
     const excludeNames = filters.excludeName.split(',').map(v => v.trim().toLowerCase()).filter(v => v);
     candidateTracks = candidateTracks.filter(audio => {
