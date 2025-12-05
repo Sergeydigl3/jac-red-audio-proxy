@@ -1,9 +1,47 @@
 const express = require('express');
 const axios = require('axios');
+const fs = require('fs');
+const path = require('path');
 const app = express();
 
 app.use(express.json());
 app.use(express.static('public'));
+
+// Путь к файлу настроек (используем папку data для Docker volumes)
+const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
+const SETTINGS_FILE = path.join(DATA_DIR, 'filters.json');
+
+// Создаем папку data если её нет
+if (!fs.existsSync(DATA_DIR)) {
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+}
+
+// Загрузка настроек из файла
+const loadFilters = () => {
+  try {
+    if (fs.existsSync(SETTINGS_FILE)) {
+      const data = fs.readFileSync(SETTINGS_FILE, 'utf8');
+      return JSON.parse(data);
+    }
+  } catch (error) {
+    console.error('Ошибка загрузки настроек:', error.message);
+  }
+  return { language: '', codec: '', voiceName: '', excludeName: '', minChannels: '', maxChannels: '' };
+};
+
+// Сохранение настроек в файл
+const saveFilters = (filters) => {
+  try {
+    fs.writeFileSync(SETTINGS_FILE, JSON.stringify(filters, null, 2), 'utf8');
+    console.log('Настройки сохранены');
+  } catch (error) {
+    console.error('Ошибка сохранения настроек:', error.message);
+  }
+};
+
+// Загружаем настройки при старте
+let filters = loadFilters();
+console.log('Загруженные настройки:', filters);
 
 // public/index.html
 const html = `<!DOCTYPE html>
@@ -92,8 +130,6 @@ const html = `<!DOCTYPE html>
 </html>`;
 
 app.get('/', (req, res) => res.send(html));
-
-let filters = { language: '', codec: '', voiceName: '', excludeName: '', minChannels: '', maxChannels: '' };
 
 const parseAudioInfo = (ffprobe) => {
   if (!ffprobe || !Array.isArray(ffprobe)) return [];
@@ -208,6 +244,7 @@ app.get('/api/filters', (req, res) => {
 
 app.post('/api/filters', (req, res) => {
   filters = { ...filters, ...req.body };
+  saveFilters(filters); // Сохраняем настройки в файл
   res.json(filters);
 });
 
