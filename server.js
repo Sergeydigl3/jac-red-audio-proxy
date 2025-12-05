@@ -1,3 +1,4 @@
+// server.js
 const express = require('express');
 const axios = require('axios');
 const app = express();
@@ -28,9 +29,16 @@ const html = `<!DOCTYPE html>
           class="w-full px-4 py-2 bg-slate-700 text-white rounded border border-slate-600">
       </div>
       <div>
-        <label class="block text-white/90 mb-2">Озвучка</label>
-        <input id="voiceName" type="text" placeholder="Пифагор, Дубляж" 
+        <label class="block text-white/90 mb-2">Озвучка (через запятую)</label>
+        <input id="voiceName" type="text" placeholder="dub, Дубляж, Пифагор" 
           class="w-full px-4 py-2 bg-slate-700 text-white rounded border border-slate-600">
+        <p class="text-white/50 text-xs mt-1">Хотя бы одно совпадение (ИЛИ)</p>
+      </div>
+      <div>
+        <label class="block text-white/90 mb-2">Исключить озвучку (через запятую)</label>
+        <input id="excludeName" type="text" placeholder="original, eng" 
+          class="w-full px-4 py-2 bg-slate-700 text-white rounded border border-slate-600">
+        <p class="text-white/50 text-xs mt-1">Исключает дорожки с любым совпадением</p>
       </div>
       <button onclick="save()" 
         class="w-full bg-purple-600 hover:bg-purple-700 text-white py-2 rounded font-semibold">
@@ -46,6 +54,7 @@ const html = `<!DOCTYPE html>
       document.getElementById('language').value = data.language || '';
       document.getElementById('codec').value = data.codec || '';
       document.getElementById('voiceName').value = data.voiceName || '';
+      document.getElementById('excludeName').value = data.excludeName || '';
     }
     async function save() {
       await fetch('/api/filters', {
@@ -54,7 +63,8 @@ const html = `<!DOCTYPE html>
         body: JSON.stringify({
           language: document.getElementById('language').value,
           codec: document.getElementById('codec').value,
-          voiceName: document.getElementById('voiceName').value
+          voiceName: document.getElementById('voiceName').value,
+          excludeName: document.getElementById('excludeName').value
         })
       });
       document.getElementById('status').classList.remove('hidden');
@@ -67,7 +77,7 @@ const html = `<!DOCTYPE html>
 
 app.get('/', (req, res) => res.send(html));
 
-let filters = { language: '', codec: '', voiceName: '' };
+let filters = { language: '', codec: '', voiceName: '', excludeName: '' };
 
 const parseAudioInfo = (ffprobe) => {
   if (!ffprobe || !Array.isArray(ffprobe)) return [];
@@ -99,50 +109,50 @@ const extractVoiceNames = (item) => {
 const matchesFilters = (item) => {
   const audioInfo = parseAudioInfo(item.ffprobe);
   
-  // Если нет фильтров - пропускаем
-  if (!filters.language && !filters.codec && !filters.voiceName) return true;
+  // Если нет фильтров - пропускаем все
+  if (!filters.language && !filters.codec && !filters.voiceName && !filters.excludeName) return true;
   
-  // Проверяем каждую аудио-дорожку
-  for (const audio of audioInfo) {
-    let matches = true;
-    
-    // Проверяем язык (если задан)
-    if (filters.language) {
-      if (!audio.language.toLowerCase().includes(filters.language.toLowerCase())) {
-        matches = false;
-      }
-    }
-    
-    // Проверяем кодек (если задан)
-    if (filters.codec) {
-      if (!audio.codec.toLowerCase().includes(filters.codec.toLowerCase())) {
-        matches = false;
-      }
-    }
-    
-    // Проверяем озвучку (если задана)
-    if (filters.voiceName) {
-      const voiceMatch = audio.title.toLowerCase().includes(filters.voiceName.toLowerCase()) ||
-                         audio.language.toLowerCase().includes(filters.voiceName.toLowerCase());
-      if (!voiceMatch) {
-        matches = false;
-      }
-    }
-    
-    // Если нашли дорожку, которая подходит по всем критериям
-    if (matches) return true;
-  }
+  // Начинаем со всех аудио-дорожек
+  let candidateTracks = audioInfo;
   
-  // Дополнительно проверяем info.voices для озвучки
-  if (filters.voiceName && item.info?.voices) {
-    const voiceMatches = item.info.voices.some(v => 
-      v.toLowerCase().includes(filters.voiceName.toLowerCase())
+  // Шаг 1: Фильтр по языку (если указан)
+  if (filters.language) {
+    candidateTracks = candidateTracks.filter(audio =>
+      audio.language.toLowerCase().includes(filters.language.toLowerCase())
     );
-    // Если озвучка совпадает, но язык/кодек не указаны - пропускаем
-    if (voiceMatches && !filters.language && !filters.codec) return true;
   }
   
-  return false;
+  // Шаг 2: Фильтр по кодеку (если указан)
+  if (filters.codec) {
+    candidateTracks = candidateTracks.filter(audio =>
+      audio.codec.toLowerCase().includes(filters.codec.toLowerCase())
+    );
+  }
+  
+  // Шаг 3: Фильтр по включению имени озвучки (если указано)
+  if (filters.voiceName) {
+    const voiceNames = filters.voiceName.split(',').map(v => v.trim().toLowerCase()).filter(v => v);
+    candidateTracks = candidateTracks.filter(audio => {
+      const audioTitle = audio.title.toLowerCase();
+      const audioLang = audio.language.toLowerCase();
+      // Хотя бы одно из указанных имен должно совпадать
+      return voiceNames.some(name => audioTitle.includes(name) || audioLang.includes(name));
+    });
+  }
+  
+  // Шаг 4: Фильтр по исключению имени озвучки (если указано)
+  if (filters.excludeName) {
+    const excludeNames = filters.excludeName.split(',').map(v => v.trim().toLowerCase()).filter(v => v);
+    candidateTracks = candidateTracks.filter(audio => {
+      const audioTitle = audio.title.toLowerCase();
+      const audioLang = audio.language.toLowerCase();
+      // Ни одно из исключаемых имен не должно совпадать
+      return !excludeNames.some(name => audioTitle.includes(name) || audioLang.includes(name));
+    });
+  }
+  
+  // Если осталась хотя бы одна дорожка - элемент проходит
+  return candidateTracks.length > 0;
 };
 
 app.get('/api/v2.0/indexers/all/results', async (req, res) => {
@@ -175,5 +185,5 @@ app.post('/api/filters', (req, res) => {
 
 const PORT = process.env.PORT || 3000;
 app.listen(PORT, '0.0.0.0', () => {
-  console.log(`Server v2 running on port ${PORT}`);
+  console.log(`Server running on port ${PORT}`);
 });
